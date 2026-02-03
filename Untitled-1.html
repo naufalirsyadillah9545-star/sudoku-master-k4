@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sudoku Master - Tugas Kuliah</title>
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    <style>
+        :root {
+            --primary: #4A90E2;
+            --bg: #f8f9fa;
+            --dark: #2d3436;
+            --highlight: #e3f2fd; 
+            --error-bg: #ffeaa7;
+            --error-text: #d63031;
+            --success-bg: #dff9fb;
+            --success-text: #27ae60;
+        }
+
+        body {
+            font-family: 'Segoe UI', sans-serif;
+            background: var(--bg);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+        }
+
+        #menu {
+            text-align: center;
+            background: white;
+            padding: 40px;
+            border-radius: 15px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+        }
+
+        #game-container { display: none; text-align: center; }
+
+        #grid {
+            display: grid;
+            grid-template-columns: repeat(9, 45px);
+            border: 3px solid #333;
+            background: white;
+            margin: 20px auto;
+            position: relative;
+        }
+
+        .cell {
+            width: 45px; height: 45px;
+            border: 1px solid #ccc;
+            text-align: center;
+            font-size: 20px;
+            outline: none;
+            box-sizing: border-box;
+            background: white;
+            cursor: pointer;
+        }
+
+        .highlight-lane { background-color: var(--highlight) !important; }
+        .current-focus { background-color: #bbdefb !important; border: 2px solid var(--primary) !important; }
+
+        .cell:nth-child(3n) { border-right: 3px solid #333; }
+        .cell:nth-child(9n) { border-right: 1px solid #ccc; }
+        .cell:nth-child(n+19):nth-child(-n+27),
+        .cell:nth-child(n+46):nth-child(-n+54) { border-bottom: 3px solid #333; }
+
+        .fixed { background: #eee; font-weight: bold; color: #333; }
+        .user-correct { background: var(--success-bg) !important; color: var(--success-text) !important; font-weight: bold; }
+        .user-wrong { background: var(--error-bg) !important; color: var(--error-text) !important; font-weight: bold; }
+        
+        button {
+            padding: 12px 25px;
+            font-size: 16px;
+            border-radius: 8px;
+            border: none;
+            margin: 10px;
+            cursor: pointer;
+            background: var(--primary);
+            color: white;
+            font-weight: bold;
+            transition: 0.3s;
+        }
+
+        button:hover { opacity: 0.9; transform: translateY(-2px); }
+        #msg { font-weight: bold; font-size: 18px; margin-top: 15px; min-height: 24px; }
+        
+        .mistake-counter { color: var(--error-text); margin-bottom: 10px; font-size: 1.1em; }
+
+        /* Style untuk Tracker Angka */
+        #number-tracker {
+            margin-bottom: 15px;
+            padding: 10px;
+            background: #fff;
+            border-radius: 10px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.05);
+            display: inline-block;
+        }
+        .num-item {
+            display: inline-block;
+            width: 30px;
+            height: 30px;
+            line-height: 30px;
+            margin: 0 5px;
+            background: var(--primary);
+            color: white;
+            border-radius: 50%;
+            font-weight: bold;
+        }
+
+        #win-overlay {
+            display: none;
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: white;
+            padding: 30px;
+            border-radius: 20px;
+            box-shadow: 0 0 50px rgba(0,0,0,0.3);
+            z-index: 100;
+            text-align: center;
+            border: 4px solid var(--success-text);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="menu">
+        <h1>Sudoku Master</h1>
+        <p>Pilih Kesulitan:</p>
+        <select id="level" style="padding: 10px; border-radius: 5px;">
+            <option value="45">Easy</option>
+            <option value="35">Medium</option>
+            <option value="25">Hard</option>
+        </select>
+        <br><br>
+        <button onclick="startGame()">MULAI PERMAINAN</button>
+    </div>
+
+    <div id="game-container">
+        <h2 id="display-level">Sudoku Master</h2>
+        <div id="mistake-display" class="mistake-counter">Kesalahan: 0/3</div>
+        
+        <div id="grid"></div>
+
+        <div id="number-tracker-container">
+            <p style="margin-bottom: 5px; font-size: 0.9em; color: #666;">Angka yang belum lengkap:</p>
+            <div id="number-tracker"></div>
+        </div>
+
+        <div>
+            <button id="btn-back" onclick="backToMenu()" style="background:#636e72">Kembali</button>
+            <button id="btn-restart" onclick="startGame()" style="background:#d63031; display:none;">Main Lagi</button>
+        </div>
+        <p id="msg"></p>
+    </div>
+
+    <div id="win-overlay">
+        <h1 style="color: var(--success-text); margin-bottom: 10px;">LUAR BIASA!</h1>
+        <p id="win-text" style="font-size: 1.2em; font-weight: bold;">Selamat! Kamu sudah memenangkan game ini!</p>
+        <button onclick="closeWinOverlay()" style="background: var(--success-text)">Main Lagi</button>
+    </div>
+
+    <script>
+        let solvedBoard = [];
+        let mistakes = 0;
+        const maxMistakes = 3;
+        let boxesCompleted = new Array(9).fill(false);
+
+        function isValid(board, r, c, num) {
+            for (let i = 0; i < 9; i++) {
+                if (board[r][i] === num || board[i][c] === num) return false;
+            }
+            let sR = Math.floor(r / 3) * 3, sC = Math.floor(c / 3) * 3;
+            for (let i = 0; i < 3; i++) {
+                for (let j = 0; j < 3; j++) {
+                    if (board[sR + i][sC + j] === num) return false;
+                }
+            }
+            return true;
+        }
+
+        function solver(board) {
+            for (let r = 0; r < 9; r++) {
+                for (let c = 0; c < 9; c++) {
+                    if (board[r][c] === 0) {
+                        for (let n = 1; n <= 9; n++) {
+                            if (isValid(board, r, c, n)) {
+                                board[r][c] = n;
+                                if (solver(board)) return true;
+                                board[r][c] = 0;
+                            }
+                        }
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        function startGame() {
+            mistakes = 0;
+            boxesCompleted.fill(false);
+            updateMistakeDisplay();
+            document.getElementById('msg').innerText = "";
+            document.getElementById('btn-restart').style.display = 'none';
+            document.getElementById('win-overlay').style.display = 'none';
+            
+            const levelValue = parseInt(document.getElementById('level').value);
+            let board = Array.from({length: 9}, () => Array(9).fill(0));
+            
+            for(let i=0; i<8; i++) {
+                let r = Math.floor(Math.random()*9), c = Math.floor(Math.random()*9), n = Math.floor(Math.random()*9)+1;
+                if(isValid(board, r, c, n)) board[r][c] = n;
+            }
+            
+            solver(board);
+            solvedBoard = board.map(row => [...row]);
+
+            let puzzle = board.map(row => [...row]);
+            let removed = 81 - levelValue;
+            while(removed > 0) {
+                let r = Math.floor(Math.random()*9), c = Math.floor(Math.random()*9);
+                if(puzzle[r][c] !== 0) {
+                    puzzle[r][c] = 0;
+                    removed--;
+                }
+            }
+
+            document.getElementById('menu').style.display = 'none';
+            document.getElementById('game-container').style.display = 'block';
+            renderBoard(puzzle);
+            updateNumberTracker();
+        }
+
+        function renderBoard(board) {
+            const grid = document.getElementById('grid');
+            grid.innerHTML = '';
+            board.forEach((row, r) => {
+                row.forEach((val, c) => {
+                    const input = document.createElement('input');
+                    input.type = 'text';
+                    input.inputMode = 'numeric';
+                    input.className = 'cell';
+                    input.dataset.row = r;
+                    input.dataset.col = c;
+                    input.dataset.box = Math.floor(r/3)*3 + Math.floor(c/3);
+
+                    if(val !== 0) {
+                        input.value = val;
+                        input.readOnly = true;
+                        input.classList.add('fixed');
+                    } else {
+                        input.oninput = function() {
+                            let valInput = this.value.replace(/[^1-9]/g, '').substring(0, 1);
+                            this.value = valInput;
+                            if (valInput !== "") checkCell(this, r, c, parseInt(valInput));
+                        };
+                    }
+
+                    input.onfocus = () => highlightLane(r, c);
+                    input.onblur = () => clearHighlight();
+                    grid.appendChild(input);
+                });
+            });
+        }
+
+        function checkCell(input, r, c, val) {
+            if (val === solvedBoard[r][c]) {
+                input.classList.add('user-correct');
+                input.classList.remove('user-wrong');
+                input.readOnly = true;
+                
+                // Cek apakah blok 3x3 ini baru saja selesai
+                checkBoxCompletion(input.dataset.box);
+                updateNumberTracker();
+                checkWin();
+            } else {
+                input.classList.add('user-wrong');
+                input.classList.remove('user-correct');
+                mistakes++;
+                updateMistakeDisplay();
+                if (mistakes >= maxMistakes) gameOver();
+            }
+        }
+
+        // Fungsi cek blok 3x3 selesai
+        function checkBoxCompletion(boxId) {
+            if(boxesCompleted[boxId]) return;
+
+            const boxCells = document.querySelectorAll(`.cell[data-box="${boxId}"]`);
+            let isComplete = true;
+            boxCells.forEach(cell => {
+                if(!cell.classList.contains('fixed') && !cell.classList.contains('user-correct')) {
+                    isComplete = false;
+                }
+            });
+
+            if(isComplete) {
+                boxesCompleted[boxId] = true;
+                const rect = boxCells[4].getBoundingClientRect(); // Ambil sel tengah blok
+                const x = (rect.left + rect.right) / 2 / window.innerWidth;
+                const y = (rect.top + rect.bottom) / 2 / window.innerHeight;
+                
+                // Kembang api kecil di lokasi kotak
+                confetti({
+                    particleCount: 40,
+                    spread: 70,
+                    origin: { x, y },
+                    ticks: 150,
+                    zIndex: 50
+                });
+            }
+        }
+
+        // Fungsi update daftar angka 1-9
+        function updateNumberTracker() {
+            const tracker = document.getElementById('number-tracker');
+            tracker.innerHTML = '';
+            
+            const currentBoard = Array.from(document.querySelectorAll('.cell')).map(el => parseInt(el.value) || 0);
+            
+            for(let n = 1; n <= 9; n++) {
+                const count = currentBoard.filter(x => x === n).length;
+                if(count < 9) {
+                    const span = document.createElement('span');
+                    span.className = 'num-item';
+                    span.innerText = n;
+                    tracker.appendChild(span);
+                }
+            }
+        }
+
+        function updateMistakeDisplay() {
+            document.getElementById('mistake-display').innerText = `Kesalahan: ${mistakes}/${maxMistakes}`;
+        }
+
+        function gameOver() {
+            document.getElementById('msg').innerText = "Kamu noob sekali, ayo coba lagi!";
+            document.getElementById('btn-restart').style.display = 'inline-block';
+            document.querySelectorAll('.cell').forEach(el => el.readOnly = true);
+        }
+
+        function checkWin() {
+            const emptyCells = document.querySelectorAll('.cell:not(.fixed):not(.user-correct)');
+            if (emptyCells.length === 0 && mistakes < maxMistakes) {
+                document.getElementById('win-overlay').style.display = 'block';
+                document.getElementById('win-text').innerText = "Selamat! Kamu sudah memenangkan game ini!";
+                fireworks();
+            }
+        }
+
+        function closeWinOverlay() {
+            document.getElementById('win-overlay').style.display = 'none';
+            startGame();
+        }
+
+        function highlightLane(row, col) {
+            clearHighlight();
+            const cells = document.querySelectorAll('.cell');
+            cells.forEach(cell => {
+                const r = parseInt(cell.dataset.row);
+                const c = parseInt(cell.dataset.col);
+                if (r === row || c === col) cell.classList.add('highlight-lane');
+                if (r === row && c === col) cell.classList.add('current-focus');
+            });
+        }
+
+        function clearHighlight() {
+            document.querySelectorAll('.cell').forEach(cell => {
+                cell.classList.remove('highlight-lane', 'current-focus');
+            });
+        }
+
+        function fireworks() {
+            var duration = 5 * 1000;
+            var animationEnd = Date.now() + duration;
+            var interval = setInterval(function() {
+                var timeLeft = animationEnd - Date.now();
+                if (timeLeft <= 0) return clearInterval(interval);
+                confetti({ particleCount: 50, origin: { x: Math.random(), y: Math.random() - 0.2 }, zIndex: 200 });
+            }, 250);
+        }
+
+        function backToMenu() {
+            document.getElementById('menu').style.display = 'block';
+            document.getElementById('game-container').style.display = 'none';
+            document.getElementById('win-overlay').style.display = 'none';
+        }
+    </script>
+</body>
+</html>
